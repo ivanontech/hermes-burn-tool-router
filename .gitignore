@@ -1,0 +1,12 @@
+target/
+.DS_Store
+.env
+.env.*
+*.log
+*.tmp
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+.idea/
+.vscode/
