@@ -2,7 +2,7 @@
 
 **A tiny Rust/Burn neural router for Hermes Agent control-path selection.**
 
-This repo demonstrates a fast pre-LLM classifier for Hermes-style agents. Instead of spending a full frontier-model call to decide “which tool family does this message need?”, the router predicts the likely route locally in sub-millisecond time.
+This repo demonstrates a fast pre-LLM classifier for Hermes-style agents. Instead of spending a full frontier-model call to decide “which tool family does this message need?”, the router predicts the likely route locally in sub-millisecond time and emits a safe hint that Hermes can use to narrow or prioritize toolsets.
 
 ```text
 user message
@@ -11,18 +11,30 @@ user message
 MD5 hash embedding (384 dim)
    │
    ▼
-169K-param Burn model
+170K-param Burn model
    │
    ▼
-Hermes route/category
+Hermes route/category + confidence
    │
    ▼
-focused tool context or control path
+optional enabled_toolsets hint, with fallback to full surface
 ```
+
+## Current Hermes status
+
+This router is **not currently wired into live Hermes Agent by default**. Today Hermes still builds tool schemas from its normal `toolsets.py` / `model_tools.py` path.
+
+That is intentional for now: routing should start as an advisory sidecar, not a hard gate. A wrong hard route can hide the correct tool from the main LLM. The safe progression is:
+
+1. observe-only logging;
+2. high-confidence toolset hints;
+3. narrow first-pass routing with fallback to full tool surface.
+
+See [`docs/hermes-integration.md`](docs/hermes-integration.md) for the opt-in integration sketch.
 
 ## Why this exists
 
-Agent systems are increasingly bottlenecked by routing overhead, context bloat, and unnecessary model calls. A small local model can handle the cheap classification layer so the expensive LLM is reserved for actual reasoning.
+Agent systems are increasingly bottlenecked by routing overhead, context bloat, and unnecessary model calls. A small local model can handle cheap classification so the expensive LLM is reserved for actual reasoning.
 
 This project is intentionally hackable:
 
@@ -30,25 +42,31 @@ This project is intentionally hackable:
 - PyTorch training/export script;
 - SafeTensors model artifact;
 - parity vectors to verify Rust output against PyTorch;
-- Hermes-specific route categories, including CLI/control commands.
+- Hermes-specific route categories, including CLI/control commands and modern toolsets.
 
 ## Categories
 
-The model predicts 13 categories:
+The refreshed model predicts 19 categories aligned with current Hermes toolsets:
 
 - `terminal`
-- `file_ops`
+- `file`
 - `web`
+- `x_search`
 - `browser`
 - `memory`
 - `skills`
-- `delegate`
-- `media`
+- `delegation`
+- `media_generation`
+- `media_analysis`
 - `messaging`
 - `cron`
 - `hermes_cli`
 - `todo`
-- `home_assistant`
+- `smart_home`
+- `kanban`
+- `social_platforms`
+- `productivity`
+- `computer_use`
 
 `hermes_cli` covers commands like:
 
@@ -74,16 +92,17 @@ MD5 hash embedding (384 dim)
 → Linear(256→256)
 → GELU
 → LayerNorm
-→ Linear(256→13)
+→ Linear(256→19)
 → Softmax
 ```
 
 Current metadata:
 
-- Parameters: `168,717` (~169K)
-- Validation accuracy: ~`99.3%` on synthetic Hermes routing patterns
-- Rust/Burn parity: max local diff around `0.0000076`
-- Batched throughput on Apple Metal: ~`0.59µs/item` at batch 1024 in local benchmark
+- Parameters: `170,259` (~170K)
+- Validation accuracy: `100.0%` on refreshed synthetic Hermes routing patterns
+- Rust/Burn parity: max local diff around `0.0000134`
+- Batched throughput on Apple Metal: ~`0.60µs/item` at batch 1024 in local benchmark
+- Single-request predict includes model/GPU overhead and is usually ~`600–750µs` after warmup in local CLI tests
 
 ## Build
 
@@ -107,19 +126,52 @@ Expected category:
 "hermes_cli"
 ```
 
-Another example:
+X/Twitter example:
 
 ```bash
 ./target/release/hermes-burn-tool-router predict \
-  "run ls -la in the terminal" \
+  "search X for trending Base coins" \
   tool_router.safetensors
 ```
 
 Expected category:
 
 ```json
-"terminal"
+"x_search"
 ```
+
+File-path example:
+
+```bash
+./target/release/hermes-burn-tool-router predict \
+  "read /tmp/foo.txt" \
+  tool_router.safetensors
+```
+
+Expected category:
+
+```json
+"file"
+```
+
+## Route hint shim
+
+```bash
+scripts/route_hint.py "search X for trending Base coins"
+```
+
+Example output:
+
+```json
+{
+  "category": "x_search",
+  "confidence": 1.0,
+  "enabled_toolsets": ["x_search"],
+  "mode": "narrow"
+}
+```
+
+The shim only narrows toolsets when confidence is above the threshold. Otherwise it returns `fallback_full_surface`.
 
 ## Verify Burn/Rust parity against PyTorch test vectors
 
@@ -152,31 +204,24 @@ Retraining regenerates:
 ```text
 src/main.rs                 Burn/Rust inference binary
 train_tool_router.py        PyTorch training/export script
+scripts/route_hint.py       optional Hermes enabled_toolsets hint shim
+docs/hermes-integration.md  safe opt-in integration sketch
 tool_router.safetensors     exported model weights
 test_vectors.safetensors    parity vectors for Rust verification
-tool_router_meta.json       categories and training metadata
+tool_router_meta.json       categories, toolsets, and training metadata
 Cargo.toml                  Rust dependencies
 ```
-
-## Integration sketch
-
-The router can sit in front of Hermes tool loading or prompt construction:
-
-```text
-message → router → route hint → reduced toolset/context → main LLM call
-```
-
-That pattern is useful when a gateway or CLI session receives many short requests where the route is obvious but still needs to be robust.
 
 ## Verification
 
 ```bash
+python3 train_tool_router.py
 cargo fmt --check
 cargo check
 cargo build --release
+./target/release/hermes-burn-tool-router tool_router.safetensors test_vectors.safetensors
+scripts/route_hint.py "search X for trending Base coins"
 ```
-
-Then run the parity command above.
 
 ## Public safety
 

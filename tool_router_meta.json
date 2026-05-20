@@ -1,33 +1,39 @@
 {
   "categories": [
     "terminal",
-    "file_ops",
+    "file",
     "web",
+    "x_search",
     "browser",
     "memory",
     "skills",
-    "delegate",
-    "media",
+    "delegation",
+    "media_generation",
+    "media_analysis",
     "messaging",
     "cron",
     "hermes_cli",
     "todo",
-    "home_assistant"
+    "smart_home",
+    "kanban",
+    "social_platforms",
+    "productivity",
+    "computer_use"
   ],
-  "num_categories": 13,
+  "num_categories": 19,
   "embedding_dim": 384,
   "hidden_dim": 256,
-  "n_params": 168717,
-  "train_acc": 0.9991925358772278,
-  "val_acc": 0.9934592843055725,
-  "python_inference_us": 27.057899999999968,
+  "n_params": 170259,
+  "train_acc": 1.0,
+  "val_acc": 1.0,
+  "python_inference_us": 27.34007500000004,
   "tools_per_category": {
     "terminal": [
       "terminal",
-      "execute_code",
-      "process"
+      "process",
+      "execute_code"
     ],
-    "file_ops": [
+    "file": [
       "read_file",
       "write_file",
       "patch",
@@ -37,6 +43,9 @@
       "web_search",
       "web_extract"
     ],
+    "x_search": [
+      "x_search"
+    ],
     "browser": [
       "browser_navigate",
       "browser_snapshot",
@@ -45,32 +54,33 @@
       "browser_scroll",
       "browser_back",
       "browser_press",
-      "browser_close",
-      "browser_vision",
       "browser_get_images",
-      "browser_console"
+      "browser_vision",
+      "browser_console",
+      "browser_cdp",
+      "browser_dialog"
     ],
     "memory": [
       "memory",
-      "session_search",
-      "honcho_profile",
-      "honcho_search",
-      "honcho_conclude",
-      "honcho_context"
+      "session_search"
     ],
     "skills": [
+      "skills_list",
       "skill_view",
-      "skill_manage",
-      "skills_list"
+      "skill_manage"
     ],
-    "delegate": [
+    "delegation": [
       "delegate_task",
       "mixture_of_agents"
     ],
-    "media": [
+    "media_generation": [
       "image_generate",
-      "vision_analyze",
+      "video_generate",
       "text_to_speech"
+    ],
+    "media_analysis": [
+      "vision_analyze",
+      "video_analyze"
     ],
     "messaging": [
       "send_message",
@@ -80,19 +90,123 @@
       "cronjob"
     ],
     "hermes_cli": [
-      "hermes_cli",
-      "slash_commands",
-      "gateway_commands",
-      "config_commands"
+      "hermes cli commands",
+      "slash commands",
+      "gateway commands",
+      "config commands"
     ],
     "todo": [
       "todo"
     ],
-    "home_assistant": [
+    "smart_home": [
+      "ha_list_entities",
       "ha_get_state",
       "ha_list_services",
-      "ha_call_service",
-      "ha_list_entities"
+      "ha_call_service"
+    ],
+    "kanban": [
+      "kanban_show",
+      "kanban_list",
+      "kanban_complete",
+      "kanban_block",
+      "kanban_heartbeat",
+      "kanban_comment",
+      "kanban_create",
+      "kanban_link",
+      "kanban_unblock"
+    ],
+    "social_platforms": [
+      "discord",
+      "discord_admin",
+      "yb_query_group_info",
+      "yb_send_dm",
+      "yb_search_sticker",
+      "yb_send_sticker"
+    ],
+    "productivity": [
+      "feishu_doc_read",
+      "feishu_drive_list_comments",
+      "feishu_drive_reply_comment",
+      "spotify_playback",
+      "spotify_search",
+      "spotify_queue"
+    ],
+    "computer_use": [
+      "computer_use"
+    ]
+  },
+  "toolsets_per_category": {
+    "terminal": [
+      "terminal",
+      "code_execution",
+      "debugging"
+    ],
+    "file": [
+      "file"
+    ],
+    "web": [
+      "web",
+      "search"
+    ],
+    "x_search": [
+      "x_search"
+    ],
+    "browser": [
+      "browser"
+    ],
+    "memory": [
+      "memory",
+      "session_search"
+    ],
+    "skills": [
+      "skills"
+    ],
+    "delegation": [
+      "delegation",
+      "moa"
+    ],
+    "media_generation": [
+      "image_gen",
+      "video_gen",
+      "tts"
+    ],
+    "media_analysis": [
+      "vision",
+      "video"
+    ],
+    "messaging": [
+      "messaging",
+      "clarify"
+    ],
+    "cron": [
+      "cronjob"
+    ],
+    "hermes_cli": [
+      "hermes-cli",
+      "hermes-telegram",
+      "hermes-cron"
+    ],
+    "todo": [
+      "todo"
+    ],
+    "smart_home": [
+      "homeassistant"
+    ],
+    "kanban": [
+      "kanban"
+    ],
+    "social_platforms": [
+      "discord",
+      "discord_admin",
+      "yuanbao"
+    ],
+    "productivity": [
+      "feishu_doc",
+      "feishu_drive",
+      "spotify"
+    ],
+    "computer_use": [
+      "computer_use"
     ]
   }
 }

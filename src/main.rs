@@ -1,14 +1,11 @@
-//! Hermes Tool Router — Burn Rust Inference
+//! Hermes Burn Tool Router — Burn Rust Inference
 //!
-//! 169K-param classifier that routes user messages to the right tool category.
-//! Trained on Hermes Agent tools plus Hermes CLI/slash-command patterns across 13 categories.
+//! Tiny classifier that routes user messages to the right Hermes control path.
+//! Trained on current Hermes Agent tools/toolsets plus CLI/slash-command patterns.
 //!
-//! Architecture: Linear(384→256) → GELU → LayerNorm → Linear(256→256) → GELU → LayerNorm → Linear(256→13)
-//! Input: 384-dim hash embedding of user message
-//! Output: 13 tool categories with confidence scores
-//!
-//! Performance: 0.58μs/classification at batch 1024 (56x faster than Python)
-//! Accuracy: 99.3% validation on synthetic Hermes tool-call patterns
+//! Architecture: Linear(384→256) → GELU → LayerNorm → Linear(256→256) → GELU → LayerNorm → Linear(256→N)
+//! Input: 384-dim deterministic MD5 hash embedding of user message
+//! Output: route category with confidence scores
 
 use burn::backend::wgpu::WgpuDevice;
 use burn::backend::Wgpu;
@@ -22,25 +19,29 @@ type B = Wgpu;
 
 const INPUT_DIM: usize = 384;
 const HIDDEN_DIM: usize = 256;
-const NUM_CLASSES: usize = 13;
+const NUM_CLASSES: usize = 19;
 
 const CATEGORIES: [&str; NUM_CLASSES] = [
     "terminal",
-    "file_ops",
+    "file",
     "web",
+    "x_search",
     "browser",
     "memory",
     "skills",
-    "delegate",
-    "media",
+    "delegation",
+    "media_generation",
+    "media_analysis",
     "messaging",
     "cron",
     "hermes_cli",
     "todo",
-    "home_assistant",
+    "smart_home",
+    "kanban",
+    "social_platforms",
+    "productivity",
+    "computer_use",
 ];
-
-// ═══ Weight helpers ════════════════════════════════════════════════
 
 fn load_f32_vec(st: &SafeTensors, key: &str) -> Vec<f32> {
     let view = st
@@ -67,8 +68,6 @@ fn load_t2(
     assert_eq!(v.len(), r * c);
     Tensor::<B, 1>::from_floats(v.as_slice(), dev).reshape([r, c])
 }
-
-// ═══ Model ═════════════════════════════════════════════════════════
 
 struct ToolRouter {
     linear1_w: Tensor<B, 2>,
@@ -121,20 +120,15 @@ impl ToolRouter {
     }
 }
 
-// ═══ Hash embedding (matches Python MD5 exactly) ══════════════════
-
 fn hash_embed(text: &str) -> [f32; INPUT_DIM] {
     let mut vec = [0.0f32; INPUT_DIM];
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split_whitespace().collect();
 
     for (i, word) in words.iter().enumerate() {
-        // MD5 hash — matches Python hashlib.md5(word.encode()).digest()
         let digest = md5::compute(word.as_bytes());
         let h: &[u8; 16] = &digest.0;
-
         for j in (0..16).step_by(4) {
-            // int.from_bytes(h[j:j+4], 'little') in Python
             let chunk = u32::from_le_bytes([h[j], h[j + 1], h[j + 2], h[j + 3]]);
             let idx = (chunk as usize) % INPUT_DIM;
             let val = ((chunk % 1000) as f32 - 500.0) / 500.0;
@@ -142,7 +136,6 @@ fn hash_embed(text: &str) -> [f32; INPUT_DIM] {
         }
     }
 
-    // Normalize
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 0.0 {
         for v in vec.iter_mut() {
@@ -152,8 +145,6 @@ fn hash_embed(text: &str) -> [f32; INPUT_DIM] {
     vec
 }
 
-// ═══ Softmax ═══════════════════════════════════════════════════════
-
 fn softmax_1d(logits: &[f32]) -> Vec<f32> {
     let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let exps: Vec<f32> = logits.iter().map(|x| (x - max).exp()).collect();
@@ -161,17 +152,33 @@ fn softmax_1d(logits: &[f32]) -> Vec<f32> {
     exps.iter().map(|x| x / sum).collect()
 }
 
-// ═══ Main ══════════════════════════════════════════════════════════
+fn print_prediction(model: &ToolRouter, device: &<B as Backend>::Device, text: &str) {
+    let embed = hash_embed(text);
+    let input = Tensor::<B, 1>::from_floats(embed.as_slice(), device).reshape([1, INPUT_DIM]);
+    let output = model.forward(input);
+    let logits: Vec<f32> = output.to_data().to_vec().unwrap();
+    let probs = softmax_1d(&logits);
+    let (best_idx, best_prob) = probs
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+        .unwrap();
+    println!(
+        "  📩 \"{text}\" → {} ({:.1}%)",
+        CATEGORIES[best_idx],
+        best_prob * 100.0
+    );
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
-    // Predict mode: burn-sentiment predict "message text"
-    // Output: JSON {"category": "...", "confidence": 0.XX, "time_us": X.X}
     if args.get(1).map(|s| s.as_str()) == Some("predict") {
         let text = args.get(2).map(|s| s.as_str()).unwrap_or("");
         if text.is_empty() {
-            eprintln!("Usage: burn-sentiment predict \"message text\"");
+            eprintln!(
+                "Usage: hermes-burn-tool-router predict \"message text\" [tool_router.safetensors]"
+            );
             std::process::exit(1);
         }
 
@@ -181,29 +188,25 @@ fn main() {
             .unwrap_or("tool_router.safetensors");
         let device = WgpuDevice::default();
         let st_data = fs::read(model_path).expect("Cannot read model");
-        let st = SafeTensors::deserialize(&st_data).expect("Cannot parse");
+        let st = SafeTensors::deserialize(&st_data).expect("Cannot parse model");
         let model = ToolRouter::load(&st, &device);
 
-        // Warm up GPU
         let embed = hash_embed(text);
         let input = Tensor::<B, 1>::from_floats(embed.as_slice(), &device).reshape([1, INPUT_DIM]);
         let _ = model.forward(input.clone());
 
-        // Timed inference
         let t0 = Instant::now();
         let output = model.forward(input);
         let elapsed_us = t0.elapsed().as_secs_f64() * 1_000_000.0;
 
         let logits: Vec<f32> = output.to_data().to_vec().unwrap();
         let probs = softmax_1d(&logits);
-
         let (best_idx, best_prob) = probs
             .iter()
             .enumerate()
             .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
             .unwrap();
 
-        // JSON output for integration
         println!(
             "{{\"category\":\"{}\",\"confidence\":{:.4},\"time_us\":{:.1},\"all\":{{{}}}}}",
             CATEGORIES[best_idx],
@@ -229,25 +232,22 @@ fn main() {
         .unwrap_or("test_vectors.safetensors");
 
     println!("╔═══════════════════════════════════════════════════╗");
-    println!("║  Hermes Tool Router — Burn Rust on Metal          ║");
-    println!("║  169K params · 13 categories · Hermes commands    ║");
-    println!("║  Trained on Hermes tools + CLI/slash patterns     ║");
+    println!("║  Hermes Burn Tool Router — Rust/Burn on Metal     ║");
+    println!("║  19 routes · Hermes tools, CLI, X, Kanban, media  ║");
     println!("╚═══════════════════════════════════════════════════╝\n");
 
     let device = WgpuDevice::default();
     println!("[GPU] WGPU Metal backend");
 
-    // Load model
     let t0 = Instant::now();
     let st_data = fs::read(model_path).expect("Cannot read model");
-    let st = SafeTensors::deserialize(&st_data).expect("Cannot parse");
+    let st = SafeTensors::deserialize(&st_data).expect("Cannot parse model");
     let model = ToolRouter::load(&st, &device);
     println!(
         "[LOAD] Model loaded in {:.1}ms",
         t0.elapsed().as_secs_f64() * 1000.0
     );
 
-    // Verify against PyTorch outputs
     if let Ok(test_data) = fs::read(test_path) {
         let tst = SafeTensors::deserialize(&test_data).unwrap();
         let test_input_vec = load_f32_vec(&tst, "test_input");
@@ -258,7 +258,6 @@ fn main() {
             .reshape([n_tests, INPUT_DIM]);
         let output = model.forward(input);
         let actual: Vec<f32> = output.to_data().to_vec().unwrap();
-
         let max_diff: f32 = actual
             .iter()
             .zip(expected_output.iter())
@@ -272,39 +271,37 @@ fn main() {
         }
     }
 
-    // ═══ Interactive demo ═══
     let test_messages = [
         "run pip install flask",
         "show me the contents of config.yaml",
-        "what's the latest news about AI",
+        "search X for trending Base coins",
         "click the submit button",
         "remember that I use vim",
-        "what skills do you have",
-        "analyze this deeply with multiple models",
-        "create an image of a sunset",
+        "load the hermes-agent skill",
+        "spawn subagents to review this",
+        "generate an image of a cyberpunk dashboard",
+        "analyze this screenshot",
         "send this to my telegram",
         "run this every morning at 8am",
-        "show hermes commands and switch /model",
+        "hermes tools enable x_search",
         "add buy groceries to my list",
         "turn off the bedroom lights",
+        "show the kanban board",
+        "fetch discord messages",
+        "play aphex twin on spotify",
+        "control the mac desktop",
     ];
 
-    println!("═══ TOOL ROUTING DEMO ═══════════════════════════");
+    println!("═══ ROUTING DEMO ═══════════════════════════════════");
     for msg in &test_messages {
-        // Note: hash_embed won't match Python's MD5 exactly,
-        // so we use the test vectors for verification
-        // This is just to show the routing concept
-        println!("  📩 \"{msg}\"");
-        // We'd embed and classify here in production
+        print_prediction(&model, &device, msg);
     }
     println!();
 
-    // ═══ Benchmark ═══
     let batch_sizes = [1, 16, 64, 256, 1024];
-    println!("═══ BENCHMARK (vs Python 24.7μs/call) ═══════════");
-    println!("  Batch | Total (ms) | Per-item (μs) | Speedup");
-    println!("  ------+------------+---------------+--------");
-
+    println!("═══ BENCHMARK ══════════════════════════════════════");
+    println!("  Batch | Total (ms) | Per-item (μs)");
+    println!("  ------+------------+---------------");
     for &bs in &batch_sizes {
         let batch_input = Tensor::<B, 2>::random(
             [bs, INPUT_DIM],
@@ -314,7 +311,6 @@ fn main() {
         for _ in 0..10 {
             let _ = model.forward(batch_input.clone());
         }
-
         let iters = 1000;
         let t0 = Instant::now();
         for _ in 0..iters {
@@ -322,17 +318,6 @@ fn main() {
         }
         let total_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
         let per_item_us = total_ms * 1000.0 / bs as f64;
-        let python_total = 24.7 * bs as f64;
-        let speedup = python_total / (total_ms * 1000.0);
-
-        println!(
-            "  {:>5} | {:>10.2} | {:>13.2} | {:>5.1}x",
-            bs, total_ms, per_item_us, speedup
-        );
+        println!("  {bs:5} | {total_ms:10.3} | {per_item_us:13.3}");
     }
-    println!("═════════════════════════════════════════════════\n");
-
-    println!("[INFO] This classifier replaces LLM tool selection (~500ms + API cost)");
-    println!("[INFO] with a 169K-param Burn Rust model at <1μs per classification.");
-    println!("[INFO] Trained on Hermes Agent tools plus CLI/slash-command patterns across 13 categories.");
 }
